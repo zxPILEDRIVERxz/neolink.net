@@ -93,7 +93,7 @@ notification's image field wants an address it can fetch on its own. When the
 the JSON payload also carries an **`animationUrl`**:
 
 ```
-https://your-server/api/events/<event id>/animation.gif
+https://your-server/media/events/<event id>/animation.gif
 ```
 
 Point the notification's image at that address and it shows the event moving.
@@ -105,9 +105,12 @@ slice up to the fetch; when it ends the cached slice is dropped and the next
 view rebuilds from the finished footage. It needs ffmpeg, which the Docker image
 includes.
 
-The endpoint is **unauthenticated** in this version: a phone fetching a
-notification image holds no Neolink session, and an event id (camera name, date,
-time and four random hex digits) is not secret-grade — the same footage already
-travels inside the very notification that carries the link. If you would rather
-gate it like the clip and preview routes, the route's code in `WebApi.cs` says
-exactly where the one missing check goes.
+The endpoint is **unauthenticated** in this version — it lives outside the
+`/api` prefix the session gate owns, because a phone fetching a notification
+image holds no Neolink session and cannot carry one. An event id (camera name,
+date, time and four random hex digits) is not secret-grade either: the same
+footage already travels inside the very notification that carries the link, as
+base64. If your reverse proxy enforces its own sign-in on every path, this URL
+needs a public exception there too. If you would rather gate the endpoint like
+the clip and preview routes, `WebApi.cs` says exactly what to change: one path
+and one check.

@@ -4516,13 +4516,15 @@ public static class WebApi
             // preview, so a phone notification's image field can point at it (the
             // base64 copy in the payload cannot). The FIRST fetch generates it
             // (a few seconds of ffmpeg) and caches it next to the clip; later
-            // fetches read the file. UNAUTHENTICATED by design in v1: a phone
-            // fetching a notification image holds no neolink session, and an
-            // event id (camera + timestamp + four random hex chars) is not
-            // secret-grade — its content already ships inside the very
-            // notification that links here. When that trade changes, gate it
-            // like the sibling media routes: `if (EventMediaAuth(ctx, id) is { } denied) return denied;`
-            app.MapGet("/api/events/{id}/animation.gif", async (string id, HttpContext ctx) =>
+            // fetches read the file. Deliberately OUTSIDE /api: the session gate
+            // owns that prefix, and a notification-image client (a phone rendering
+            // data.image) cannot carry a session — while the same footage already
+            // travels unauthenticated inside the very webhook that links here, as
+            // base64. An event id (camera + timestamp + four random hex digits) is
+            // not secret-grade. If that trade changes, serve it under
+            // /api/events/{id}/animation.gif with an EventMediaAuth check like its
+            // siblings — the route body stays as it is.
+            app.MapGet("/media/events/{id}/animation.gif", async (string id, HttpContext ctx) =>
             {
                 var (path, error) = await gif.GetAsync(id, ctx.RequestAborted);
                 if (path == null)

@@ -7,9 +7,10 @@ using Neolink.Recording;
 namespace Neolink.Notifications;
 
 /// <summary>
-/// Serves an event as an animated GIF over HTTP (GET /api/events/{id}/animation.gif),
-/// so a notification's image field can point at the moving preview instead of its
-/// base64 copy. The FIRST request generates it from the best footage available
+/// Serves an event as an animated GIF over HTTP (GET /media/events/{id}/animation.gif —
+/// outside /api on purpose, the session gate owns that prefix and notification-image
+/// clients carry no session), so a notification's image field can point at the moving
+/// preview instead of its base64 copy. The FIRST request generates it from the best footage available
 /// (a few seconds of ffmpeg) and caches it as animation.gif next to the clip;
 /// later requests read the file. While an event still runs, a cached GIF is only
 /// a slice up to the fetch — the record's close drops it (EventStore.Save), so

@@ -9704,7 +9704,7 @@ public static class SelfTest
                 Assert(cRoot.GetProperty("ongoing").GetBoolean(),
                     "the escalated notification says the event is still running");
                 AssertEq(cRoot.GetProperty("animationUrl").GetString(),
-                    $"https://neolink.example.com/api/events/{c.Id}/animation.gif");
+                    $"https://neolink.example.com/media/events/{c.Id}/animation.gif");
 
                 // Now past the 3 s start delay as well: the escalation claimed the
                 // matching label, so the disarmed delayed-start must stay quiet —
@@ -9751,7 +9751,7 @@ public static class SelfTest
                 AssertEq(root.GetProperty("link").GetString(),
                     "https://neolink.example.com/events?event=Driveway~2026-01-01~120000-abcd");
                 AssertEq(root.GetProperty("animationUrl").GetString(),
-                    "https://neolink.example.com/api/events/Driveway~2026-01-01~120000-abcd/animation.gif");
+                    "https://neolink.example.com/media/events/Driveway~2026-01-01~120000-abcd/animation.gif");
             }
             // No PublicUrl: no hosted url, and the payload otherwise keeps its shape.
             s.PublicUrl = "";
@@ -12366,6 +12366,10 @@ public static class SelfTest
                     using var res = http.Send(req);
                     AssertEq((int)res.StatusCode, 401); // metadata stays session-only
                 }
+                // The hosted event GIF lives OUTSIDE /api: a notification-image client
+                // cannot carry a session. This test event has no footage to animate, so
+                // the clean 404 must come from the route itself — not the gate's 401.
+                AssertEq((int)http.GetAsync($"/media/events/{Uri.EscapeDataString(evId)}/animation.gif").Result.StatusCode, 404);
                 AssertEq((int)http.GetAsync("/api/auth/status").Result.StatusCode, 200);
 
                 // Both token transports authenticate: Bearer header (component fetches)
