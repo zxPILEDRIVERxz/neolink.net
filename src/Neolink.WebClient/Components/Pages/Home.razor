@@ -2659,6 +2659,21 @@
                                     @T["In memory samples the snapshots from the live stream instead of reading the clip file while it is still being recorded. Recommended when clips are stored on a NAS, where reading a file mid-write can damage it. Recording itself is untouched either way."]
                                 </div>
 
+                                <div class="control-row"><span>@T["Notify on these detection types"]</span></div>
+                                <div class="stream-options">
+                                    @foreach (var t in _notif.NotifyLabelOptions)
+                                    {
+                                        <button class="chip @(NotifNotifyHas(t) ? "" : "chip-off")"
+                                                title="@(NotifNotifyHas(t) ? T["Notifies"] : T["Does not notify"])"
+                                                @onclick="() => ToggleNotifyLabel(t)">
+                                            @T[t]
+                                        </button>
+                                    }
+                                </div>
+                                <div class="notice small">
+                                    @T["An event notifies at most once, the first time one of its detection types is on this list: an event that starts as motion and is later classified loitering is caught the moment the classification lands. Leave every type off to notify on everything (the usual behavior). Recording and the events page are untouched either way; each camera's own notification opt-in still applies."]
+                                </div>
+
                                 <div class="campanel-divider"></div>
                                 <div class="campanel-subtitle">@T["SERVER ALERTS"]</div>
                                 <div class="notice small">
@@ -3692,6 +3707,7 @@
         eventCooldownMinutes = _notif.EventCooldownMinutes,
         eventEmailDelaySeconds = _notif.EventEmailDelaySeconds,
         eventSnapshotMode = _notif.EventSnapshotMode,
+        eventNotifyLabels = _notif.EventNotifyLabels,
         webhookEnabled = _notif.WebhookEnabled,
         webhookUrl = _notif.WebhookUrl,
         webhookInsecureTls = _notif.WebhookInsecureTls,
@@ -3723,6 +3739,22 @@
                 .Where(l => l.Trim().Length > 0)
                 .ToList();
         }
+    }
+
+    // The notification label filter: chips toggle membership, empty list = notify
+    // on everything (the matcher is case-insensitive, so the chip state compares
+    // the same way).
+    private bool NotifNotifyHas(string label) =>
+        _notif != null && _notif.EventNotifyLabels.Contains(label, StringComparer.OrdinalIgnoreCase);
+
+    private void ToggleNotifyLabel(string label)
+    {
+        if (_notif == null) return;
+        var kept = _notif.EventNotifyLabels
+            .Where(l => !string.Equals(l, label, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (!NotifNotifyHas(label)) kept.Add(label);
+        _notif.EventNotifyLabels = kept;
     }
 
     // Header names the presets manage; every other line is the user's (an

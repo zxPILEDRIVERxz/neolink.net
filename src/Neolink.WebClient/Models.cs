@@ -306,6 +306,11 @@ public sealed class ApiNotifications
     public int EventCooldownMinutes { get; set; } = 2;
     public int EventEmailDelaySeconds { get; set; } = 5;
     public string EventSnapshotMode { get; set; } = "clip";
+    /// <summary>The notification label filter: events whose labels include at
+    /// least one of these notify (empty = everything, as before).</summary>
+    public List<string> EventNotifyLabels { get; set; } = new();
+    /// <summary>Detection types the filter can pick from (the canonical list).</summary>
+    public List<string> NotifyLabelOptions { get; set; } = new();
     public bool WebhookEnabled { get; set; }
     public string WebhookUrl { get; set; } = "";
     public bool WebhookInsecureTls { get; set; }

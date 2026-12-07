@@ -36,6 +36,33 @@ against someone who already has full read access to the server's files (they'd
 have both the key and the ciphertext). That trade-off is unavoidable for any
 self-hosted app that sends its own authenticated email.
 
+## Which events notify: the detection-type filter
+
+By default every recorded event notifies (email and webhook together) — and an
+event can change its mind mid-flight: it often opens as plain motion and only
+seconds later is the camera sure of what it saw. If you want to hear about the
+classified kinds only, pick them on the same page under **Notify on these
+detection types**. An event then notifies **at most once, at the first moment one
+of its labels is on that list**:
+
+- **The upgrade case works.** An event that starts as motion and is reclassified
+  loitering mid-flight notifies the moment the classification lands — it does not
+  wait for the event to end, and it does not send twice (once per matching moment).
+- **Non-matching events cost nothing.** They spend none of the camera's
+  notification cooldown, so a stream of bare motion cannot starve the next real
+  alert.
+- **Any label, case-insensitive.** An event labelled *person* and *loitering*
+  passes a list holding either one. Leave every type off to notify on everything
+  (the usual behavior).
+
+The filter shapes **notifications only**: recording, the events page and MQTT are
+untouched, each camera's own per-type opt-in still applies as before, and with a
+delay set (*Send after*) a matching start still waits it out. AI descriptions
+follow the same rule — an event outside the filter is never sent to the model, so
+it costs no tokens. One deliberate tightening that applies even with every type
+off: an event now notifies at most once — a long event that used to re-notify on
+close (after the cooldown had passed) gets its one notification up front instead.
+
 ## Animated preview on event webhooks
 
 Detection events can go to a webhook as well as to email (ntfy, Discord, Gotify,
@@ -57,3 +84,30 @@ included. Off by default.
 - **Size:** a preview over 8 MB is rebuilt smaller, and left out if it is still
   too large; the webhook then goes out with its snapshots as before. It needs
   ffmpeg, which the Docker image includes.
+
+## The moving preview as a URL
+
+A base64 GIF in a webhook payload is what ntfy and Discord want; a phone
+notification's image field wants an address it can fetch on its own. When the
+**public URL** is set on the same page (the one the link in the payload uses),
+the JSON payload also carries an **`animationUrl`**:
+
+```
+https://your-server/api/events/<event id>/animation.gif
+```
+
+Point the notification's image at that address and it shows the event moving.
+The first fetch generates the GIF (a few seconds of ffmpeg, from the same
+sources and rules as the embedded preview — the camera's own copy when that is
+the best footage) and stores it next to the clip; later views read that file, so
+the phone never pays for the rendering twice. An event still running serves a
+slice up to the fetch; when it ends the cached slice is dropped and the next
+view rebuilds from the finished footage. It needs ffmpeg, which the Docker image
+includes.
+
+The endpoint is **unauthenticated** in this version: a phone fetching a
+notification image holds no Neolink session, and an event id (camera name, date,
+time and four random hex digits) is not secret-grade — the same footage already
+travels inside the very notification that carries the link. If you would rather
+gate it like the clip and preview routes, the route's code in `WebApi.cs` says
+exactly where the one missing check goes.

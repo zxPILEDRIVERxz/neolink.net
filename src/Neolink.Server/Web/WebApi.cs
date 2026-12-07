@@ -305,7 +305,9 @@ public static class WebApi
         bool? WebhookEventAnimation = null,
         string? EventSnapshotMode = null,
         bool? OfflineAttachSnapshots = null, int? OfflineSnapshotCount = null,
-        int? OfflineSnapshotLookbackMinutes = null);
+        int? OfflineSnapshotLookbackMinutes = null,
+        // The notification label filter: null = unchanged, [] = notify on everything.
+        List<string>? EventNotifyLabels = null);
     private sealed record EmergencyCameraRequest(bool? Email, bool? Webhook, bool? Siren, bool? Lights);
     /// <summary>Emergency mode: null = unchanged. A camera entry with every field
     /// null still counts as an entry, so clearing an override sends the camera key
@@ -2050,6 +2052,10 @@ public static class WebApi
                     eventCooldownMinutes = s.EventCooldownMinutes,
                     eventEmailDelaySeconds = s.EventEmailDelaySeconds,
                     eventSnapshotMode = s.EventSnapshotMode,
+                    // The label filter and the canonical list it can pick from
+                    // (same set the per-camera event-type chips offer).
+                    eventNotifyLabels = s.EventNotifyLabels,
+                    notifyLabelOptions = Neolink.Recording.CameraRecordingSettings.KnownLabels.ToList(),
                     webhookEnabled = s.WebhookEnabled,
                     webhookUrl = s.WebhookUrl,
                     webhookInsecureTls = s.WebhookInsecureTls,
@@ -2078,6 +2084,24 @@ public static class WebApi
             // Free-text fields are bounded here: notifications.json is echoed
             // on every GET and nothing legitimate approaches these sizes.
             static string Cap(string v, int max) => v.Length > max ? v[..max] : v;
+
+            // The notification label filter's incoming list, made safe to store:
+            // trimmed, non-empty, short entries only, deduped case-insensitively
+            // (order kept), capped — the matcher is case-insensitive anyway.
+            static List<string> SanitizeNotifyLabels(List<string>? values)
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var out_ = new List<string>();
+                foreach (var raw in values ?? Enumerable.Empty<string>())
+                {
+                    var v = raw.Trim();
+                    if (v.Length == 0) continue;
+                    if (v.Length > 40) v = v[..40];
+                    if (seen.Add(v)) out_.Add(v);
+                    if (out_.Count >= 32) break;
+                }
+                return out_;
+            }
 
             Neolink.Notifications.NotificationSettings MergedFrom(NotificationRequest req)
             {
@@ -2111,6 +2135,11 @@ public static class WebApi
                     EventEmailDelaySeconds = Math.Clamp(req.EventEmailDelaySeconds ?? cur.EventEmailDelaySeconds, 0, 300),
                     EventSnapshotMode = req.EventSnapshotMode == null ? cur.EventSnapshotMode
                         : req.EventSnapshotMode.Equals("memory", StringComparison.OrdinalIgnoreCase) ? "memory" : "clip",
+                    // The label filter: present (even empty) replaces the stored list;
+                    // entries trimmed, bounded and deduped case-insensitively, so a
+                    // typo like "LOITERING " can never silently stop matching.
+                    EventNotifyLabels = req.EventNotifyLabels == null ? new(cur.EventNotifyLabels)
+                        : SanitizeNotifyLabels(req.EventNotifyLabels),
                     WebhookEnabled = req.WebhookEnabled ?? cur.WebhookEnabled,
                     WebhookUrl = Cap((req.WebhookUrl ?? cur.WebhookUrl).Trim(), 2000),
                     WebhookInsecureTls = req.WebhookInsecureTls ?? cur.WebhookInsecureTls,
@@ -4212,6 +4241,11 @@ public static class WebApi
 
         if (events != null)
         {
+            // The hosted event GIFs (animation.gif endpoint): reads the live
+            // snapshot-mode setting, like everything else in this block.
+            var gif = new Neolink.Notifications.EventGif(events,
+                () => o.Notifier is { } n ? n.Store.Snapshot() : new Neolink.Notifications.NotificationSettings());
+
             object Shape(EventRecord r) => new
             {
                 id = r.Id,
@@ -4476,6 +4510,31 @@ public static class WebApi
                     return Results.Json(new { error = "no preview for this event" }, statusCode: 404);
                 SetArtifactCaching(ctx, events.Find(id));
                 return ServeMp4(ctx, path);
+            });
+
+            // The event as an animated GIF — the URL form of the webhook's moving
+            // preview, so a phone notification's image field can point at it (the
+            // base64 copy in the payload cannot). The FIRST fetch generates it
+            // (a few seconds of ffmpeg) and caches it next to the clip; later
+            // fetches read the file. UNAUTHENTICATED by design in v1: a phone
+            // fetching a notification image holds no neolink session, and an
+            // event id (camera + timestamp + four random hex chars) is not
+            // secret-grade — its content already ships inside the very
+            // notification that links here. When that trade changes, gate it
+            // like the sibling media routes: `if (EventMediaAuth(ctx, id) is { } denied) return denied;`
+            app.MapGet("/api/events/{id}/animation.gif", async (string id, HttpContext ctx) =>
+            {
+                var (path, error) = await gif.GetAsync(id, ctx.RequestAborted);
+                if (path == null)
+                    return Results.Json(new { error }, statusCode: 404);
+                // A running event's GIF is only a slice up to the fetch — the close
+                // drops it server-side, so no-store here makes the phone come back
+                // for the finished rebuild. A closed event's GIF is final: cache it
+                // hard (a late camera copy would just rebuild it once).
+                ctx.Response.Headers.CacheControl = events.Find(id) is { Ongoing: false }
+                    ? "public, max-age=31536000, immutable"
+                    : "no-store";
+                return Results.File(path, "image/gif");
             });
 
             app.MapPost("/api/events/{id}/review", (string id, ReviewRequest req, HttpContext ctx) =>

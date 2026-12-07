@@ -421,7 +421,10 @@ if (eventStore != null && recordingSettings != null)
     var recSettingsForAi = recordingSettings;
     aiDescriber = new Neolink.Ai.AiDescriber(aiStore, eventStore,
         cam => recSettingsForAi.Get(cam).AiDescribe,
-        cam => recSettingsForAi.Get(cam).AiContext);
+        cam => recSettingsForAi.Get(cam).AiContext,
+        // The notification label filter doubles as the describe gate: labels are
+        // final at close time, so filtered-out events cost no model calls.
+        rec => notificationStore.Snapshot().MatchesNotifyLabels(rec.Labels));
     var describer = aiDescriber;
     tasks.Add(Task.Run(() => describer.RunAsync(shutdown.Token)));
     // Say up front which frame pipeline this install has: "why no ffmpeg in
@@ -748,6 +751,9 @@ foreach (var cam in config.Cameras)
                     filler.OnEventClosed(rec);
                     emailer.OnEventClosed(rec);
                 };
+                // A label added mid-flight (motion reclassified as loitering)
+                // re-checks the notification filter: the first match sends.
+                recorder.OnEventEscalated = rec => emailer.OnEventEscalated(rec);
                 recorderSink = recorder.OnMotion;
                 eventRecorder = recorder;
                 tasks.Add(Task.Run(() => recorder.RunAsync(shutdown.Token)));

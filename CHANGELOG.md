@@ -4,6 +4,19 @@ Release notes for Neolink.NET. Releasing works by tagging `vX.Y.Z`: the docker
 workflow bakes the tag into the app as its version (see "Versioning & releases"
 in docs/development.md). Paste the matching section below into the GitHub release.
 
+## Unreleased
+
+A detection-type filter for event notifications — an event notifies at most once, at the first moment its labels match — and a hosted GIF endpoint that JSON webhooks point phone notifications at.
+
+### Added
+
+- **Notify only on the detection types you choose.** Pick types under ⚙ → Notifications in *Notify on these detection types* and events whose labels include one of them notify (email and webhook together); an event notifies at most once, at the first moment it matches — so an event that starts as motion and is reclassified loitering mid-flight notifies the moment the classification lands. Leave every type off to notify on everything; recording and the events page are untouched, and AI descriptions follow the same filter (filtered-out events cost no model tokens).
+- **A hosted moving preview for phone notifications.** With a public URL set, the JSON webhook payload gains an `animationUrl` pointing at `GET /api/events/{id}/animation.gif`: generated on first fetch from the same sources as the embedded animated preview, cached next to the clip (and rebuilt once when the event ends, so it covers the whole thing). The endpoint is unauthenticated for now — an event id is not a secret, and the footage already rides inside the notification that links to it.
+
+### Changed
+
+- **An event notifies at most once, even with no filter set.** A long event that previously re-notified on close after the cooldown had elapsed now gets its one notification at its first moment instead.
+
 ## 1.2.7
 
 Sign-in through your own identity provider (OIDC), animated previews on event webhooks, a working spotlight switch on cameras such as the TrackMix PoE, and a wall camera picker that stays inside the window.
