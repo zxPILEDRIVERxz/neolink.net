@@ -2671,7 +2671,7 @@
                                     }
                                 </div>
                                 <div class="notice small">
-                                    @T["An event notifies at most once, the first time one of its detection types is on this list: an event that starts as motion and is later classified loitering is caught the moment the classification lands. Leave every type off to notify on everything (the usual behavior). Recording and the events page are untouched either way; each camera's own notification opt-in still applies."]
+                                    @T["An event notifies at most once, the first time one of its detection types is on this list: an event that starts as motion and is later classified loitering is caught the moment the classification lands. Leave every type off to notify on everything (the usual behavior). Recording and the events page are untouched either way; each camera's own notification opt-in still applies. AI descriptions follow this list too — an event that never matches it is never sent to the model."]
                                 </div>
 
                                 <div class="campanel-divider"></div>
@@ -2736,7 +2736,7 @@
                         <div class="campanel-section">
                             <div class="campanel-section-title">@UiIcon.Render("sparkles", 13) @T["AI EVENT DESCRIPTIONS"] <span class="beta-tag">@T["BETA"]</span></div>
                             <div class="notice small">
-                                @((MarkupString)T["When a camera records a detection event, low-res frames (spread across the event, from the camera's own snapshot) go to a <b>vision-capable</b> model (via LM Studio, Ollama, llama.cpp or a hosted API) and its description is stored in the event's metadata and written to the server log. Enable it here, then switch it on <b>per camera</b> (camera panel → Recording). The API key is <b>encrypted at rest</b>."])
+                                @((MarkupString)T["When a camera records a detection event, low-res frames (spread across the event, from the camera's own snapshot) go to a <b>vision-capable</b> model (via LM Studio, Ollama, llama.cpp or a hosted API) and its description is stored in the event's metadata and written to the server log. Enable it here, then switch it on <b>per camera</b> (camera panel → Recording). The API key is <b>encrypted at rest</b>. When you set the notification label filter (Notifications → <i>Notify on these detection types</i>), only matching events are sent to the model — the spend follows what you get notified about; with an empty filter, every captured event qualifies."])
                             </div>
                             <div class="notice small ai-beta-note">
                                 @((MarkupString)T["<b>Beta</b>, and we'd love your feedback. It won't affect recording or streaming (a slow or dead model only means an event goes undescribed). Tell us how it goes for you and what your setup is."])
