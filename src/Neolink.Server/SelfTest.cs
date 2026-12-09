@@ -9449,6 +9449,14 @@ public static class SelfTest
                             ? Notifications.SmtpSecurity.Ssl : Notifications.SmtpSecurity.None,
                     List<string> => new List<string> { "zz" },
                     Dictionary<string, int> => new Dictionary<string, int> { ["zz"] = 1 },
+                    Dictionary<string, Notifications.NotifyCameraPrefs> => new Dictionary<string, Notifications.NotifyCameraPrefs>
+                    {
+                        ["zz"] = new Notifications.NotifyCameraPrefs
+                        {
+                            Muted = new List<string> { "motion" },
+                            OfflineMuted = true,
+                        },
+                    },
                     var other => throw new InvalidOperationException(
                         $"extend this sweep for {p.Name} ({other?.GetType().Name ?? "null"})"),
                 };
@@ -9465,6 +9473,13 @@ public static class SelfTest
                     Dictionary<string, int> da => b is Dictionary<string, int> db
                         && da.Count == db.Count && da.All(kv => db.TryGetValue(kv.Key, out var x) && x == kv.Value)
                         && !ReferenceEquals(da, db),
+                    Dictionary<string, Notifications.NotifyCameraPrefs> dnp =>
+                        b is Dictionary<string, Notifications.NotifyCameraPrefs> dnp2
+                        && dnp.Count == dnp2.Count
+                        && dnp.All(kv => dnp2.TryGetValue(kv.Key, out var np)
+                            && np.OfflineMuted == kv.Value.OfflineMuted
+                            && kv.Value.Muted.SequenceEqual(np.Muted))
+                        && !ReferenceEquals(dnp, dnp2),
                     _ => Equals(a, b),
                 };
                 Assert(same, $"Clone must carry {p.Name} (deep for collections)");
@@ -9599,16 +9614,27 @@ public static class SelfTest
                 "ffmpeg output that is not a GIF is not sent");
         });
 
-        Test("notification label filter: empty passes all, case-insensitive, any-of", () =>
+        Test("notification label filter: per-camera mute rows, default allow, case-insensitive", () =>
         {
             var open = new Notifications.NotificationSettings();
-            Assert(open.MatchesNotifyLabels(new List<string> { "motion" }), "an empty filter notifies on everything");
-            Assert(open.MatchesNotifyLabels(Array.Empty<string>()), "an event with no labels passes the empty filter (there is nothing to veto)");
+            Assert(open.MatchesNotifyLabels("Cam", new List<string> { "motion" }),
+                "an unconfigured camera notifies on everything (the default)");
+            Assert(open.MatchesNotifyLabels("Cam", Array.Empty<string>()),
+                "an event with no labels passes (there is nothing to veto)");
 
-            var s = new Notifications.NotificationSettings { EventNotifyLabels = new() { "Loitering", "line-crossing" } };
-            Assert(s.MatchesNotifyLabels(new List<string> { "motion", "loitering" }), "any single matching label passes, among others");
-            Assert(!s.MatchesNotifyLabels(new List<string> { "motion", "person" }), "no matching label: no notification");
-            Assert(s.MatchesNotifyLabels(new List<string> { "LINE-CROSSING" }), "the comparison is case-insensitive both ways");
+            var s = new Notifications.NotificationSettings();
+            s.NotifyCameras["cam"] = new Notifications.NotifyCameraPrefs { Muted = new() { "MOTION" } };
+            Assert(!s.MatchesNotifyLabels("Cam", new List<string> { "motion" }), "every label muted: no notification");
+            Assert(s.MatchesNotifyLabels("Cam", new List<string> { "vehicle" }), "an unmuted type still notifies");
+            Assert(s.MatchesNotifyLabels("Cam", new List<string> { "motion", "loitering" }),
+                "any single unmuted label passes, among others (only a fully-muted event is filtered)");
+            Assert(s.MatchesNotifyLabels("Other", new List<string> { "motion" }),
+                "the row is per camera: other cameras are untouched");
+
+            Assert(open.NotifyOfflineFor("Cam") && s.NotifyOfflineFor("Other"), "offline alerts are armed by default");
+            s.NotifyCameras["cam"].OfflineMuted = true;
+            Assert(!s.NotifyOfflineFor("CAM") && s.NotifyOfflineFor("other"),
+                "a muted offline row is per camera too (the key compares case-insensitively)");
         });
 
         Test("notification label filter: an event notifies once, at the first moment its labels match", () =>
@@ -9656,7 +9682,15 @@ public static class SelfTest
                 });
 
                 var store = new Notifications.NotificationStore(dir, new Notifications.SecretProtector(dir));
-                store.Save(new Notifications.NotificationSettings
+                // The per-camera rows: for BOTH cameras mute every canonical type but
+                // loitering — the same shape the old global ["loitering"] filter had,
+                // so (a) motion-only stays silent and (b)/(c) still notify.
+                static Notifications.NotifyCameraPrefs MuteAllBut(params string[] kept) => new()
+                {
+                    Muted = Recording.CameraRecordingSettings.KnownLabels
+                        .Where(l => !kept.Contains(l, StringComparer.OrdinalIgnoreCase)).ToList(),
+                };
+                var baseNotif = new Notifications.NotificationSettings
                 {
                     WebhookEnabled = true,
                     WebhookUrl = $"http://127.0.0.1:{port}/hook",
@@ -9664,8 +9698,10 @@ public static class SelfTest
                     PublicUrl = "https://neolink.example.com",
                     EventEmailDelaySeconds = 3,
                     EventCooldownMinutes = 10,
-                    EventNotifyLabels = new() { "loitering" },
-                }, null);
+                };
+                baseNotif.NotifyCameras["Cam"] = MuteAllBut("loitering");
+                baseNotif.NotifyCameras["Cam2"] = MuteAllBut("loitering");
+                store.Save(baseNotif, null);
                 var notifier = new Notifications.Notifier(store, "selftest");
                 // The send should prewarm each delivered event's hosted GIF (the phone's
                 // image fetch must not wait on a cold build). Record the calls; the
@@ -12756,26 +12792,32 @@ public static class SelfTest
                 Assert(!GetJson(http, $"/api/admin/notifications{tokenQ}")
                     .GetProperty("hasWebhookToken").GetBoolean(), "empty token field clears it");
 
-                // The notification label filter: present (even empty) replaces the
-                // stored list; entries are trimmed, deduped case-insensitively and
-                // capped; absent keeps what is stored.
+                // The per-camera notification filter rows: present (even empty)
+                // replaces the stored map; row keys and mute lists are trimmed,
+                // deduped case-insensitively and capped; all-default rows are
+                // dropped; an absent field keeps what is stored.
                 using (var res = NotifPut(
-                    """{"eventNotifyLabels":[" Loitering ","loitering","","line-crossing","intrusion"]}"""))
+                    """{"notifyCameras":{" Cam ": {"muted":[" Loitering ","loitering","","line-crossing"],"offlineMuted":false},"Other":{}}}"""))
                     AssertEq((int)res.StatusCode, 200);
                 {
                     var n = GetJson(http, $"/api/admin/notifications{tokenQ}");
-                    AssertEq(string.Join(",", n.GetProperty("eventNotifyLabels")
-                        .EnumerateArray().Select(p => p.GetString()!)), "Loitering,line-crossing,intrusion");
-                    Assert(n.GetProperty("notifyLabelOptions").EnumerateArray()
+                    var notifyCams = n.GetProperty("notifyCameras");
+                    Assert(notifyCams.EnumerateObject().Count() == 1, "all-default rows are dropped from the stored map");
+                    var row = notifyCams.EnumerateObject().Single();
+                    AssertEq(row.Name, "Cam");
+                    AssertEq(string.Join(",", row.Value.GetProperty("muted")
+                        .EnumerateArray().Select(p => p.GetString()!)), "Loitering,line-crossing");
+                    Assert(!row.Value.GetProperty("offlineMuted").GetBoolean(), "row fields round-trip");
+                    Assert(n.GetProperty("notifyKnownLabels").EnumerateArray()
                         .Any(p => p.GetString() == "loitering"), "the canonical label list rides along for the UI chips");
                 }
                 using (var res = NotifPut("""{"enabled":false}""")) AssertEq((int)res.StatusCode, 200);
-                AssertEq(string.Join(",", GetJson(http, $"/api/admin/notifications{tokenQ}")
-                    .GetProperty("eventNotifyLabels").EnumerateArray().Select(p => p.GetString()!)),
-                    "Loitering,line-crossing,intrusion");
-                using (var res = NotifPut("""{"eventNotifyLabels":[]}""")) AssertEq((int)res.StatusCode, 200);
+                Assert(GetJson(http, $"/api/admin/notifications{tokenQ}")
+                    .GetProperty("notifyCameras").EnumerateObject().Count() == 1,
+                    "absent rows keep what is stored");
+                using (var res = NotifPut("""{"notifyCameras":{}}""")) AssertEq((int)res.StatusCode, 200);
                 AssertEq(GetJson(http, $"/api/admin/notifications{tokenQ}")
-                    .GetProperty("eventNotifyLabels").GetArrayLength(), 0);
+                    .GetProperty("notifyCameras").EnumerateObject().Count(), 0);
 
                 // Channel gates: switching a per-camera opt-in ON while the channel
                 // is unconfigured is refused (web-UI courtesy); OFF always lands.

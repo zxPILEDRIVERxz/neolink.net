@@ -20,10 +20,10 @@ namespace Neolink.Notifications;
 /// thumbnail goes instead. Composition runs detached and the send rides the
 /// Notifier's bounded queue, nothing here may back up into the recorder.
 /// Flood control is per camera (<see cref="NotificationSettings.EventCooldownMinutes"/>);
-/// skipped events are still recorded. When the notification label filter
-/// (<see cref="NotificationSettings.EventNotifyLabels"/>) is on, an event
-/// notifies at most once — at the first of (start, label escalation, close)
-/// whose labels match, and only that moment spends the cooldown.
+/// skipped events are still recorded. With the per-camera notification filter
+/// (<see cref="NotificationSettings.NotifyCameras"/>) in play, an event notifies
+/// at most once — at the first of (start, label escalation, close) whose labels
+/// qualify for that camera, and only that moment spends the cooldown.
 /// </summary>
 public sealed class EventEmailer
 {
@@ -92,7 +92,7 @@ public sealed class EventEmailer
             var s = _store.Snapshot();
             StartTap(rec, s); // no-op unless memory capture is on and a channel is armed
             int delay = Math.Clamp(s.EventEmailDelaySeconds, 0, 300);
-            if (!s.MatchesNotifyLabels(rec.Labels)) return; // escalation/close re-check as labels grow
+            if (!s.MatchesNotifyLabels(rec.Camera, rec.Labels)) return; // escalation/close re-check as labels grow
             if (delay <= 0) return;
             lock (_gate) _deferred.Add(rec.Id);
             if (!Claim(rec, s, out var stamp, out var prev, out var channels)) { StopTap(rec.Id); return; }
@@ -131,7 +131,7 @@ public sealed class EventEmailer
             }
 
             var s = _store.Snapshot();
-            if (!s.MatchesNotifyLabels(rec.Labels)) return;
+            if (!s.MatchesNotifyLabels(rec.Camera, rec.Labels)) return;
             if (!Claim(rec, s, out var stamp, out var prev, out var channels)) { StopTap(rec.Id); return; }
 
             _ = Task.Run(() => GuardedComposeAsync(rec, s, trigger, stamp, prev, channels));
@@ -164,7 +164,7 @@ public sealed class EventEmailer
                 if (startOwned) return;
             }
             var s = _store.Snapshot();
-            if (!s.MatchesNotifyLabels(rec.Labels))
+            if (!s.MatchesNotifyLabels(rec.Camera, rec.Labels))
             {
                 if (!sendInFlight) StopTap(rec.Id);
                 return;

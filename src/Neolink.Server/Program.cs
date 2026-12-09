@@ -433,7 +433,7 @@ if (eventStore != null && recordingSettings != null)
         cam => recSettingsForAi.Get(cam).AiContext,
         // The notification label filter doubles as the describe gate: labels are
         // final at close time, so filtered-out events cost no model calls.
-        rec => notificationStore.Snapshot().MatchesNotifyLabels(rec.Labels));
+        rec => notificationStore.Snapshot().MatchesNotifyLabels(rec.Camera, rec.Labels));
     var describer = aiDescriber;
     tasks.Add(Task.Run(() => describer.RunAsync(shutdown.Token)));
     // Say up front which frame pipeline this install has: "why no ffmpeg in
@@ -974,6 +974,25 @@ foreach (var cam in config.Cameras)
 // The generic cameras' Detection events switch has been brought up to the new
 // default where it was never a choice (see the seed above); from now on it is.
 recordingSettings?.CompleteMigration(RecordingSettings.OnvifEventsMigration);
+
+// One-time migration of the old GLOBAL notification label filter to the per-camera
+// rows: its allow-list becomes each camera's mute list (the complement over the
+// canonical types), so an existing install notifies exactly as it did. The legacy
+// field is ignored from this point on; with no cameras there is nothing to map.
+{
+    var ns = notificationStore.Snapshot();
+    if (ns.EventNotifyLabels.Count > 0 && ns.NotifyCameras.Count == 0)
+    {
+        var known = CameraRecordingSettings.KnownLabels;
+        foreach (var cam in webCameras)
+            ns.NotifyCameras[cam.Name] = new Neolink.Notifications.NotifyCameraPrefs
+            {
+                Muted = known.Where(l => !ns.EventNotifyLabels.Contains(l, StringComparer.OrdinalIgnoreCase)).ToList(),
+            };
+        notificationStore.Save(ns, null);
+        Log.Info($"Notification label filter moved to per-camera rows (it was: {string.Join(", ", ns.EventNotifyLabels)})");
+    }
+}
 
 // One port for every camera sharing it, each an ONVIF profile named after the camera (Frigate's onvif.profile).
 if (sharedPtzCameras.Count > 0)
