@@ -9408,6 +9408,24 @@ public static class SelfTest
             }
         });
 
+        Test("notifier: only a webhook that advertises a hosted GIF url prewarms it", () =>
+        {
+            var ev = new Notifications.EventInfo("Driveway", new[] { "person" },
+                DateTime.UtcNow.AddSeconds(-5), 5, Ongoing: false, Id: "Driveway~2026-01-01~120000-abcd");
+            var alert = new Notifications.Alert("event:1", false, "s", "h", "b",
+                Channels: Notifications.AlertChannels.Webhook, Event: ev);
+
+            Assert(Notifications.Notifier.ShouldPrewarm(
+                new Notifications.NotificationSettings { PublicUrl = "https://neolink.example.com" }, alert),
+                "an event webhook with a public url prewarms its GIF");
+            Assert(!Notifications.Notifier.ShouldPrewarm(new Notifications.NotificationSettings(), alert),
+                "no public url: the payload advertises nothing to fetch, so no prewarm");
+            Assert(!Notifications.Notifier.ShouldPrewarm(
+                new Notifications.NotificationSettings { PublicUrl = "https://neolink.example.com" },
+                new Notifications.Alert("storage", false, "s", "h", "b")),
+                "server alerts carry no event id to point at: no prewarm");
+        });
+
         Test("notification settings: Clone copies every property (reflection sweep)", () =>
         {
             // A property added to NotificationSettings but forgotten in Clone
@@ -9649,6 +9667,22 @@ public static class SelfTest
                     EventNotifyLabels = new() { "loitering" },
                 }, null);
                 var notifier = new Notifications.Notifier(store, "selftest");
+                // The send should prewarm each delivered event's hosted GIF (the phone's
+                // image fetch must not wait on a cold build). Record the calls; the
+                // positive cases below poll for their id, the negative asserts absence.
+                var prewarmed = new System.Collections.Concurrent.ConcurrentBag<string>();
+                notifier.PrewarmAnimation = id =>
+                {
+                    prewarmed.Add(id);
+                    return Task.CompletedTask;
+                };
+                void AwaitingPrewarm(string id, string what)
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    while (!prewarmed.Contains(id) && sw.Elapsed < TimeSpan.FromSeconds(5))
+                        Thread.Sleep(20);
+                    Assert(prewarmed.Contains(id), what);
+                }
                 _ = Task.Run(() => notifier.RunAsync(stop.Token));
                 var recSettings = new Recording.RecordingSettings(dir);
                 recSettings.Update("Cam", events: null, continuous: null, eventTypes: null, setEventTypes: false, webhookEvents: true);
@@ -9671,6 +9705,7 @@ public static class SelfTest
                 while (DateTime.UtcNow < deadlineA)
                     Assert(!received.TryTake(out _, TimeSpan.FromMilliseconds(100)),
                         "an event whose labels never match the filter notifies nothing, even past the start delay");
+                Assert(!prewarmed.Contains(a.Id), "an event that never notifies never prewarms its GIF either");
 
                 // (b) The cooldown survived (a): a matching event still sends. It matches at
                 //     start, so the delayed-start path owns it (regression: the filter must
@@ -9682,6 +9717,7 @@ public static class SelfTest
                 Assert(received.TryTake(out var bHook, TimeSpan.FromSeconds(60)),
                     "a matching event sends (the non-matching one spent no cooldown)");
                 Assert(LabelsOf(bHook.Body).Contains("loitering"), "its payload carries the labels as they stood");
+                AwaitingPrewarm(b.Id, "a delivered event webhook prewarms its hosted GIF before the phone's fetch arrives");
 
                 // (c) The upgrade case this filter exists for: starts as motion, and the
                 //     camera reclassifies it mid-flight. THAT escalation is what sends —
@@ -9705,6 +9741,7 @@ public static class SelfTest
                     "the escalated notification says the event is still running");
                 AssertEq(cRoot.GetProperty("animationUrl").GetString(),
                     $"https://neolink.example.com/media/events/{c.Id}/animation.gif");
+                AwaitingPrewarm(c.Id, "the escalation webhook prewarms its GIF too (its payload advertises the url)");
 
                 // Now past the 3 s start delay as well: the escalation claimed the
                 // matching label, so the disarmed delayed-start must stay quiet —
