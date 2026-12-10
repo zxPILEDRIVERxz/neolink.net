@@ -172,7 +172,7 @@ internal static class WebhookSender
 
     /// <summary>The saved GIF's address; the ticket lets it open without a session until it expires.</summary>
     internal static string AnimationUrl(NotificationSettings s, string eventId, string ticket) =>
-        $"{s.PublicUrl.Trim().TrimEnd('/')}/api/events/{Uri.EscapeDataString(eventId)}/animation?t={ticket}";
+        $"{s.PublicUrl.Trim().TrimEnd('/')}/api/events/{Uri.EscapeDataString(eventId)}/animation.gif?t={ticket}";
 
     private static string Template(string configured, string fallback) =>
         string.IsNullOrWhiteSpace(configured) ? fallback : configured;

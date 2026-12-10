@@ -15093,7 +15093,7 @@ public static class SelfTest
 
                 // Link delivery: the same bytes, saved once, behind a ticket for this event only.
                 var url = Host(S("link"))!;
-                Assert(url.StartsWith($"https://cams.example.com/api/events/{Uri.EscapeDataString(rec.Id)}/animation?t="),
+                Assert(url.StartsWith($"https://cams.example.com/api/events/{Uri.EscapeDataString(rec.Id)}/animation.gif?t="),
                     "the link points at this event's animation route");
                 AssertSeq(File.ReadAllBytes(File_()), gif);
                 Assert(store.Tickets.SecondsLeft(rec.Id, url[(url.IndexOf("?t=") + 3)..], DateTime.UtcNow) > 23 * 3600,
@@ -15133,9 +15133,9 @@ public static class SelfTest
                              "\"animation\":\"BAUG\",\"animationType\":\"image/gif\"}";
                 using (var r = Notifications.WebhookSender.BuildRequest(S(null), "", alert, "selftest"))
                     AssertEq(Body(r), before);
-                var linked = alert with { AnimationUrl = "https://cams.example.com/api/events/ev1/animation?t=1.x" };
+                var linked = alert with { AnimationUrl = "https://cams.example.com/api/events/ev1/animation.gif?t=1.x" };
                 using (var r = Notifications.WebhookSender.BuildRequest(S("both"), "", linked, "selftest"))
-                    AssertEq(Body(r), before[..^1] + ",\"animationUrl\":\"https://cams.example.com/api/events/ev1/animation?t=1.x\"}");
+                    AssertEq(Body(r), before[..^1] + ",\"animationUrl\":\"https://cams.example.com/api/events/ev1/animation.gif?t=1.x\"}");
                 using (var r = Notifications.WebhookSender.BuildRequest(S("link"), "", linked, "selftest"))
                 {
                     var root = System.Text.Json.JsonDocument.Parse(Body(r)).RootElement;
@@ -15430,7 +15430,7 @@ public static class SelfTest
                     catch when (DateTime.UtcNow < deadline) { Thread.Sleep(100); }
                 }
                 string Url(string id, string? ticket = null) =>
-                    $"/api/events/{Uri.EscapeDataString(id)}/animation" + (ticket == null ? "" : $"?t={ticket}");
+                    $"/api/events/{Uri.EscapeDataString(id)}/animation.gif" + (ticket == null ? "" : $"?t={ticket}");
                 int Status(string url) { using var r = http.GetAsync(url).Result; return (int)r.StatusCode; }
 
                 // No accounts: open like the event's other media; an event without a saved GIF is a plain 404.

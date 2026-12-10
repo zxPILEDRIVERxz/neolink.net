@@ -4594,7 +4594,7 @@ public static class WebApi
 
             // The animated preview a link-delivery webhook saved: opened by a session or by the notification's
             // ticket. Only ever a stored file, never rendered here.
-            app.MapGet("/api/events/{id}/animation", (string id, HttpContext ctx) =>
+            app.MapGet("/api/events/{id}/animation.gif", (string id, HttpContext ctx) =>
             {
                 int ticket = AnimationTicketSeconds(ctx, id);
                 if (ticket <= 0 && EventMediaAuth(ctx, id) is { } denied) return denied;
@@ -5473,13 +5473,13 @@ public static class WebApi
         && (path.Value!.EndsWith("/clip", StringComparison.OrdinalIgnoreCase)
             || path.Value.EndsWith("/thumb", StringComparison.OrdinalIgnoreCase)
             || path.Value.EndsWith("/preview", StringComparison.OrdinalIgnoreCase)
-            || path.Value.EndsWith("/animation", StringComparison.OrdinalIgnoreCase));
+            || path.Value.EndsWith("/animation.gif", StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>The event id in /api/events/{id}/animation, else null.</summary>
+    /// <summary>The event id in /api/events/{id}/animation.gif, else null.</summary>
     private static string? AnimationEventId(PathString path) =>
         path.StartsWithSegments("/api/events", out var rest)
-        && rest.Value is { Length: > 11 } r && r.EndsWith("/animation", StringComparison.OrdinalIgnoreCase)
-        && r[1..^10] is var id && !id.Contains('/')
+        && rest.Value is { Length: > 15 } r && r.EndsWith("/animation.gif", StringComparison.OrdinalIgnoreCase)
+        && r[1..^14] is var id && !id.Contains('/')
             ? id
             : null;
 
