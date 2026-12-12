@@ -15234,6 +15234,84 @@ public static class SelfTest
             }
         }
 
+        Test("mqtt: a finished event's animated preview is saved, ticketed and published (needs ffmpeg)", () =>
+        {
+            if (Ffmpeg.ExePath is not { } ffmpeg)
+            {
+                Console.WriteLine("    (no ffmpeg, skipped)");
+                return;
+            }
+            var dir = Path.Combine(Path.GetTempPath(), $"neolink-selftest-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(dir);
+            const string id = "mqcam~2026-03-01~090000-qq01";
+            var evDir = Path.Combine(dir, "recordings", "mqcam", "2026-03-01", "detections", "090000-qq01");
+            Directory.CreateDirectory(evDir);
+            File.WriteAllText(Path.Combine(evDir, "event.json"),
+                $$"""{"id":"{{id}}","camera":"mqcam","startUtc":"2026-03-01T09:00:00Z","endUtc":"2026-03-01T09:00:06Z","hasClip":true,"labels":["person"]}""");
+            var clip = Path.Combine(evDir, "clip.mp4");
+            var psi = new System.Diagnostics.ProcessStartInfo(ffmpeg) { RedirectStandardError = true, UseShellExecute = false };
+            foreach (var a in new[] { "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                "testsrc2=size=320x180:rate=10:duration=6", "-pix_fmt", "yuv420p", "-g", "20", clip })
+                psi.ArgumentList.Add(a);
+            using (var p = System.Diagnostics.Process.Start(psi)!)
+            {
+                var err = p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                if (p.ExitCode != 0 || !File.Exists(clip))
+                {
+                    Console.WriteLine($"    (this ffmpeg cannot make the test clip, skipped: {err.Trim().Split('\n').LastOrDefault()})");
+                    return;
+                }
+            }
+            try
+            {
+                var store = new Recording.EventStore(Path.Combine(dir, "recordings"));
+                store.Load();
+                Assert(store.Find(id) is { Ongoing: false, HasClip: true }, "the finished event loads");
+                var rec = store.Find(id)!;
+                var notifications = new Neolink.Notifications.NotificationStore(dir, new Neolink.Notifications.SecretProtector(dir));
+                var emailer = new Neolink.Notifications.EventEmailer(notifications,
+                    new Neolink.Notifications.Notifier(notifications, "selftest"),
+                    new Recording.RecordingSettings(dir), store);
+
+                // Rendered from the finished footage: saved next to the media, linked behind a fresh ticket.
+                string? maybe = emailer.FinishedAnimationUrlAsync(rec).GetAwaiter().GetResult();
+                Assert(maybe != null && maybe.Contains($"/api/events/{Uri.EscapeDataString(id)}/animation.gif?t="),
+                    $"a link to this event's saved GIF, got: {maybe}");
+                var url = maybe!;
+                Assert(File.Exists(Path.Combine(evDir, "animation.gif")), "the GIF is saved with the event's media");
+                var ticket = url[(url.IndexOf("?t=", StringComparison.Ordinal) + 3)..];
+                Assert(notifications.Tickets.SecondsLeft(id, ticket, DateTime.UtcNow) > 23 * 3600,
+                    "the ticket opens exactly this event for a day");
+
+                // The bridge publishes it on the camera's last_event/animation topic; null clears.
+                var cam = new Web.WebCameraInfo("mqcam", new List<Web.WebStreamInfo>(), new StubCameraControl("mqcam"), null);
+                var hub = new Mqtt.HomeAssistantMqtt(new Config.MqttConfig { Broker = "127.0.0.1", Port = 1 }, // never connected
+                    new List<Web.WebCameraInfo> { cam }, "test");
+                var published = new Dictionary<string, string>();
+                hub.PublishObserver = (topic, payload) => published[topic] = payload;
+                hub.OnEventAnimation(rec, url);
+                Assert(published["neolink/mqcam/last_event/animation"] == url, "the URL rides the camera's last_event family");
+                hub.OnEventAnimation(rec, null);
+                Assert(published["neolink/mqcam/last_event/animation"] == "", "an event with nothing to animate clears it");
+
+                // No footage to animate: no link, no file.
+                const string bare = "mqcam~2026-03-01~090500-qq02";
+                var bareDir = Path.Combine(dir, "recordings", "mqcam", "2026-03-01", "detections", "090500-qq02");
+                Directory.CreateDirectory(bareDir);
+                File.WriteAllText(Path.Combine(bareDir, "event.json"),
+                    $$"""{"id":"{{bare}}","camera":"mqcam","startUtc":"2026-03-01T09:05:00Z","endUtc":"2026-03-01T09:05:04Z","labels":["motion"]}""");
+                store.Load();
+                Assert(emailer.FinishedAnimationUrlAsync(store.Find(bare)!).GetAwaiter().GetResult() is null,
+                    "an event with no clip links nothing");
+                Assert(!File.Exists(Path.Combine(bareDir, "animation.gif")), "…and saves nothing");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
+
         Test("event notifications: with the new options untouched, start, close, cooldown and emergency send as before", () =>
             WithEventWebhook((emailer, store, recSettings, events, Settled, hook, dir) =>
             {

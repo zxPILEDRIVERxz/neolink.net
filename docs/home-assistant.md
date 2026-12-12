@@ -232,6 +232,24 @@ the exact clip:
 change *is* a new recording, and `trigger.to_state.state` is the id.) Clips
 that auto-open from such a link start muted; tap the speaker to unmute.
 
+**The finished event's animated preview, as a link**: with MQTT enabled, every
+camera that records events also gets a **Last event animation** sensor (e.g.
+`sensor.driveway_last_event_animation`). When an event *ends*, its animated
+preview is rendered from the finished footage — the whole event — saved with
+the event's media and published here as a signed 24-hour link; retained, so it
+stays paired with the Last event id, and cleared (empty) when an event has no
+footage to animate. The state is a URL the phone can open without any session,
+so an automation can hand it straight to a notification:
+
+```yaml
+      data:
+        image: >-
+          {{ states('sensor.driveway_last_event_animation') }}
+```
+
+Because the preview is rebuilt at close, a link sent mid-event (for example by
+a webhook) shows the rest of the event once the event finishes.
+
 ## Snapshots over HTTP
 
 `GET /api/cameras/{name}/snapshot.jpg` returns a current still image, straight

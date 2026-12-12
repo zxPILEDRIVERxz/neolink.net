@@ -748,7 +748,26 @@ foreach (var cam in config.Cameras)
                     // The fill registers first: the notification may wait for the camera's copy.
                     filler.OnEventClosed(rec);
                     emailer.OnEventClosed(rec);
+                    // Finished footage is the whole event: rebuild the animated preview so a link
+                    // minted mid-event — and the MQTT bridge's last_event/animation — point at the
+                    // full picture, not just what existed when the notification went out.
+                    if (mqtt != null)
+                        _ = PublishFinishedAnimationAsync(rec);
                 };
+                async Task PublishFinishedAnimationAsync(EventRecord r)
+                {
+                    var bridge = mqtt;
+                    if (bridge == null) return;
+                    try
+                    {
+                        string? url = await eventEmailer.FinishedAnimationUrlAsync(r).ConfigureAwait(false);
+                        bridge.OnEventAnimation(r, url); // null clears: this event has no footage to animate
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn($"{r.Camera}: the finished-event animation link failed: {Log.Flatten(ex)}");
+                    }
+                }
                 recorderSink = recorder.OnMotion;
                 eventRecorder = recorder;
                 tasks.Add(Task.Run(() => recorder.RunAsync(shutdown.Token)));

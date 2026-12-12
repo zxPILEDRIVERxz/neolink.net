@@ -223,6 +223,15 @@ public sealed class HomeAssistantMqtt
             cam.OnAiDescribed(rec);
     }
 
+    /// <summary>A finished event's animated preview was saved and linked: publish the ticketed URL on
+    /// the camera's last_event/animation topic (retained, so it stays paired with the retained
+    /// last_event id). Null clears the sensor when this event has no footage to animate.</summary>
+    public void OnEventAnimation(Neolink.Recording.EventRecord rec, string? url)
+    {
+        if (_cameras.TryGetValue(Sanitize(rec.Camera), out var cam))
+            cam.OnEventAnimation(url);
+    }
+
     // ------------------------------------------------------------------ MQTT plumbing
 
     /// <summary>Test seam: observe every string publish without standing up a broker.</summary>
@@ -753,6 +762,12 @@ internal sealed class CameraBridge
         }
     }
 
+    /// <summary>The finished event's animated preview as a ticketed link (retained, paired with the
+    /// retained last_event id), so an automation can hand the state straight to a notification.
+    /// Empty clears it when the newest event has no footage to animate.</summary>
+    public void OnEventAnimation(string? url) =>
+        _ = _hub.PublishAsync(StateTopic("last_event/animation"), url ?? "", CancellationToken.None);
+
     private async Task PublishRecordStateAsync(bool on)
     {
         try
@@ -894,6 +909,7 @@ internal sealed class CameraBridge
             // sensors are populated the moment they appear.
             await AnnounceEntityAsync("sensor", "last_event", LastEventConfig(), ct).ConfigureAwait(false);
             await AnnounceEntityAsync("sensor", "last_event_time", LastEventTimeConfig(), ct).ConfigureAwait(false);
+            await AnnounceEntityAsync("sensor", "last_event_animation", LastEventAnimationConfig(), ct).ConfigureAwait(false);
             if (recorder.MostRecentEvent() is { } lastEvent)
                 await PublishLastEventAsync(lastEvent, ct).ConfigureAwait(false);
             // AI event descriptions: announced for every recording camera whether
@@ -1483,6 +1499,23 @@ internal sealed class CameraBridge
         unique_id = $"neolink_{Id}_last_event_time",
         state_topic = StateTopic("last_event_time"),
         device_class = "timestamp",
+        entity_category = "diagnostic",
+        device = Device(),
+        availability = Availability(),
+        availability_mode = "all",
+    };
+
+    /// <summary>The newest FINISHED event's animated preview as a ticketed link, published when the
+    /// event closes (not when it starts), so an automation can hand the state straight to a
+    /// notification: the phone opens the whole event, not just what existed at send time. The ticket
+    /// outlives any single notification; empty = this event has no footage to animate. It fills at
+    /// the next finished event after a restart (no backfill: rendering is not cheap).</summary>
+    private object LastEventAnimationConfig() => new
+    {
+        name = "Last event animation",
+        unique_id = $"neolink_{Id}_last_event_animation",
+        state_topic = StateTopic("last_event/animation"),
+        icon = "mdi:film-strip",
         entity_category = "diagnostic",
         device = Device(),
         availability = Availability(),

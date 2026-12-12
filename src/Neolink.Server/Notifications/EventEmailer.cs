@@ -305,6 +305,45 @@ public sealed class EventEmailer
     internal async Task<string?> HostAnimationAsync(EventRecord rec, NotificationSettings s, byte[] gif)
     {
         if (!WebhookSender.LinksAnimation(s)) return null;
+        return await SaveAnimationLinkAsync(rec, s, gif).ConfigureAwait(false);
+    }
+
+    /// <summary>The finished event's animated preview as a saved, ticketed link: rendered from the
+    /// finished footage — the whole event — never from what happened to exist at send time. Replaces
+    /// a file an earlier send may have saved first, so a link minted mid-event gains the rest of the
+    /// event when it closes. Null when there is no footage to animate.</summary>
+    internal async Task<string?> FinishedAnimationUrlAsync(EventRecord rec)
+    {
+        if (Media.Ffmpeg.ExePath is not { } ffmpeg) return null;
+        var dir = _events.EventDir(rec);
+        string? source = null;
+        var camera = Path.Combine(dir, "camera.mp4");
+        if (rec.HasCameraClip && File.Exists(camera))
+            source = camera;
+        else
+        {
+            var preview = Path.Combine(dir, "preview.mp4");
+            var clip = Path.Combine(dir, "clip.mp4");
+            source = rec.HasPreview && File.Exists(preview) ? preview : rec.HasClip && File.Exists(clip) ? clip : null;
+        }
+        if (source == null) return null;
+        try
+        {
+            double seconds = Math.Max(1, (rec.EndUtc - rec.StartUtc).TotalSeconds);
+            byte[]? gif = await EventAnimation.FitAsync((frames, width) =>
+                EventAnimation.FromClipAsync(ffmpeg, source, seconds, frames, width)).ConfigureAwait(false);
+            return gif == null ? null : await SaveAnimationLinkAsync(rec, _store.Snapshot(), gif).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"{rec.Camera}: could not build the finished event's animated preview ({Log.Flatten(ex)})");
+            return null;
+        }
+    }
+
+    /// <summary>Saves the GIF next to the event's other media and links it behind a fresh ticket.</summary>
+    private async Task<string?> SaveAnimationLinkAsync(EventRecord rec, NotificationSettings s, byte[] gif)
+    {
         try
         {
             await FootageVault.WriteAllBytesAsync(Path.Combine(_events.EventDir(rec), WebhookSender.AnimationFile),

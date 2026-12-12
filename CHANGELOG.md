@@ -4,6 +4,12 @@ Release notes for Neolink.NET. Releasing works by tagging `vX.Y.Z`: the docker
 workflow bakes the tag into the app as its version (see "Versioning & releases"
 in docs/development.md). Paste the matching section below into the GitHub release.
 
+## Unreleased
+
+### Added
+
+- **The finished event's animated preview over Home Assistant MQTT.** When an event ends, its animated preview is rendered from the finished footage — the whole event, not just what existed when a notification went out — saved with the event's media and published as a signed 24-hour link on `<base>/<camera>/last_event/animation` (announced as the "Last event animation" sensor, retained so it stays paired with `last_event`). An automation can hand that state straight to a notification; when an event has no footage to animate the topic is cleared. Because the preview is rebuilt at close, a link minted mid-event gains the rest of the event too.
+
 ## 1.2.8
 
 Telegram notifications through your own bot, notification types per camera, animated previews as a link, HD recordings through Home Assistant ingress, and sign-in hardening.
