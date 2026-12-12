@@ -201,6 +201,10 @@ public sealed class HomeAssistantMqtt
             ? cam.RepublishAsync(CancellationToken.None)
             : Task.CompletedTask;
 
+    /// <summary>The camera's bridge, for the selftest (probe/announce without a broker).</summary>
+    internal CameraBridge? Bridge(string cameraName) =>
+        _cameras.TryGetValue(Sanitize(cameraName), out var cam) ? cam : null;
+
     /// <summary>Feeds one camera's alarm push into its bridge (called from the camera connection).</summary>
     public void OnMotion(string cameraName, MotionPush push)
     {
@@ -726,7 +730,15 @@ internal sealed class CameraBridge
         {
             rec.OnDemandChanged += session => _ = PublishRecordStateAsync(session != null);
             rec.RecordingChanged += on => _ = PublishRecordingStateAsync(force: false);
-            rec.EventStarted += ev => _ = PublishLastEventAsync(ev);
+            rec.EventStarted += ev =>
+            {
+                _ = PublishLastEventAsync(ev);
+                // The retained snapshot can be up to two minutes old at this point,
+                // but an event means something moved: fetch a fresh small frame right
+                // now. One HTTP round trip per event (the same cost as the refresh
+                // tick it supplements), deduped when the scene hasn't changed.
+                _ = PublishSnapshotOnEventAsync();
+            };
         }
     }
 
@@ -767,6 +779,13 @@ internal sealed class CameraBridge
     /// Empty clears it when the newest event has no footage to animate.</summary>
     public void OnEventAnimation(string? url) =>
         _ = _hub.PublishAsync(StateTopic("last_event/animation"), url ?? "", CancellationToken.None);
+
+    /// <summary>An event just started: the retained snapshot can be up to two minutes old, so
+    /// fetch a fresh small frame and re-publish it. Skipped for cameras whose connect probe
+    /// showed they cannot produce one; failures are silent (the next refresh tick retries).</summary>
+    private Task PublishSnapshotOnEventAsync() => _hasSnapshot
+        ? PublishSnapshotAsync(CancellationToken.None)
+        : Task.CompletedTask;
 
     private async Task PublishRecordStateAsync(bool on)
     {
@@ -2366,10 +2385,11 @@ internal sealed class CameraBridge
         _hasDoorbellLight = Str(led, "doorbellLightState") is { Length: > 0 };
     }
 
-    private async Task<bool> ProbeSnapshotAsync(CancellationToken ct)
+    internal async Task<bool> ProbeSnapshotAsync(CancellationToken ct)
     {
         var jpeg = await TryAsync(() => _control.SnapshotSmallAsync(ct)).ConfigureAwait(false);
         if (jpeg is not { Length: > 100 }) return false;
+        _hasSnapshot = true;
         _lastSnapshot = DateTime.UtcNow;
         await _hub.PublishAsync(StateTopic("snapshot"), Convert.ToBase64String(jpeg), ct).ConfigureAwait(false);
         return true;

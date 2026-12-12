@@ -89,7 +89,7 @@ Alternatively, skip MQTT for the picture entirely: point a Home Assistant
 | Floodlight | `light` | Cameras with a spotlight |
 | PIR sensor | `switch` | Enable/disable the PIR |
 | Reboot, Pan up/down/left/right | `button` | PTZ buttons on pan-tilt cameras |
-| Snapshot | `camera` | Latest JPEG, refreshed periodically (when the camera supports snapshots) |
+| Snapshot | `camera` | Latest JPEG, refreshed periodically and the instant an event starts (when the camera supports snapshots) |
 | Volume (beta) | `number` | Speaker volume 0-100 via the camera's HTTP API, or Baichuan when it has none: governs sirens, alerts and two-way talk |
 | Record audio (beta) | `switch` | The camera-side flag that puts the microphone into every stream and recording, only on cameras whose firmware exposes it |
 | Auto-tracking (beta) | `switch` | Follow detected subjects, on cameras that support AI tracking |

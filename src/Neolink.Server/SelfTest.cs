@@ -15312,6 +15312,68 @@ public static class SelfTest
             }
         });
 
+        Test("mqtt: an event start refreshes the snapshot sensor", () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), $"neolink-selftest-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(dir);
+            CancellationTokenSource? cts = null;
+            try
+            {
+                var store = new Recording.EventStore(Path.Combine(dir, "rec"));
+                var control = new SnapshotStubControl("snapcam");
+                var recorder = new Recording.EventRecorder("snapcam", new Streaming.StreamHub("snapcam"),
+                    control, store,
+                    new Config.RecordingConfig { PostSeconds = 1, MaxClipSeconds = 10 },
+                    new Recording.RecordingSettings(dir));
+                var cam = new Web.WebCameraInfo("snapcam",
+                    new List<Web.WebStreamInfo>(), control, null) { EventRecorder = recorder };
+                var hub = new Mqtt.HomeAssistantMqtt(
+                    new Config.MqttConfig { Broker = "127.0.0.1", Port = 1 }, // never connected
+                    new List<Web.WebCameraInfo> { cam }, "test");
+                var published = new Dictionary<string, string>();
+                hub.PublishObserver = (topic, payload) => { lock (published) published[topic] = payload; };
+
+                // The connect probe is what arms the snapshot path in production.
+                Assert(hub.Bridge("snapcam")!.ProbeSnapshotAsync(CancellationToken.None).GetAwaiter().GetResult(),
+                    "the small snapshot arms the bridge");
+                byte[] Frame(int n) => Enumerable.Range(0, 256).Select(i => (byte)(i * 7 + n)).ToArray(); // the stub's frame n
+                var firstFrame = Convert.ToBase64String(Frame(1));
+
+                cts = new CancellationTokenSource();
+                _ = Task.Run(() => recorder.RunAsync(cts.Token));
+                recorder.OnMotion(new Protocol.MotionPush("hint", new[] { "wake" }, External: true));
+                var until = DateTime.UtcNow.AddSeconds(5);
+                while (DateTime.UtcNow < until)
+                {
+                    lock (published) { if (published.ContainsKey("neolink/snapcam/last_event")) break; }
+                    Thread.Sleep(25);
+                }
+                lock (published)
+                    Assert(published.ContainsKey("neolink/snapcam/last_event"), "the event start is announced");
+
+                // The same moment fetches a FRESH frame for the snapshot topic: the retained
+                // one can be up to two minutes old, this one was grabbed just now. Wait for
+                // the topic to change away from the probe's frame (which it already holds).
+                until = DateTime.UtcNow.AddSeconds(5);
+                string? snap = null;
+                while (DateTime.UtcNow < until)
+                {
+                    lock (published) snap = published.GetValueOrDefault("neolink/snapcam/snapshot");
+                    if (snap is not null && snap != firstFrame) break;
+                    Thread.Sleep(25);
+                }
+                Assert(snap is not null && snap != firstFrame, "the event start re-published the snapshot topic");
+                lock (control.Produced)
+                    Assert(control.Produced.Any(n => snap == Convert.ToBase64String(Frame(n))),
+                        "…with a frame the camera actually produced");
+            }
+            finally
+            {
+                cts?.Cancel();
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
+
         Test("event notifications: with the new options untouched, start, close, cooldown and emergency send as before", () =>
             WithEventWebhook((emailer, store, recSettings, events, Settled, hook, dir) =>
             {
@@ -16436,6 +16498,21 @@ public static class SelfTest
             Task.FromResult<IReadOnlyList<Streaming.SdCardInfo>?>(null);
         public virtual Task TalkAsync(int sampleRate, ChannelReader<byte[]> pcm, CancellationToken ct) =>
             throw new NotSupportedException();
+    }
+
+    /// <summary>A stub camera whose small snapshot returns a fresh frame on every fetch,
+    /// like a real scene that keeps changing (so the retained-payload dedupe lets it through).</summary>
+    private class SnapshotStubControl(string name) : StubCameraControl(name)
+    {
+        private int _count;
+        public List<int> Produced = new(); // the frame number returned by each fetch, in order
+        public override Task<byte[]?> SnapshotAsync(CancellationToken ct)
+        {
+            var n = Interlocked.Increment(ref _count);
+            lock (Produced) Produced.Add(n);
+            var frame = Enumerable.Range(0, 256).Select(i => (byte)(i * 7 + n)).ToArray();
+            return Task.FromResult<byte[]?>(frame);
+        }
     }
 
     /// <summary>A camera with a floodlight and a siren that records what emergency
